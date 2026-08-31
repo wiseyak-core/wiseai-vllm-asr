@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+#
+#   MODEL_DIR=/path/to/converted docker compose up --build
+#
+services:
+  indic-conformer:
+    build:
+      context: ../../..
+      dockerfile: examples/speech_to_text/indic_conformer/Dockerfile
+    image: indic-conformer:latest
+    ports:
+      - "8311:8000"
+    volumes:
+      - ${MODEL_DIR:?set MODEL_DIR to the converted checkpoint directory}:/model:ro
+      # Triton and FlashInfer compile kernels on first use. Persisting the
+      # cache keeps that cost to the first start rather than every start.
+      - kernel-cache:/root/.cache
+    environment:
+      VLLM_USE_V2_MODEL_RUNNER: "1"
+    # Transcripts are decided at prefill, so the GPU budget is the encoder plus
+    # activations; the model is attention-free and allocates no KV cache.
+    command:
+      - --gpu-memory-utilization
+      - "0.5"
+    ipc: host
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 180s
+
+volumes:
+  kernel-cache:

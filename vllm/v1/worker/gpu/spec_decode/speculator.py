@@ -55,6 +55,15 @@ def _target_feeds_hc_residual(vllm_config: VllmConfig) -> bool:
 
 
 class BaseSpeculator(ABC):
+    def bind_runner_state(self, model_state: ModelState, req_states: Any) -> None:
+        """Hand the speculator the runner state it drafts from.
+
+        Called after `load_model`, since the model state does not exist before
+        then. Only speculators that draft from the target's own state (rather
+        than from a draft model) need this.
+        """
+        del model_state, req_states
+
     @abstractmethod
     def init_cudagraph_manager(self, cudagraph_mode: CUDAGraphMode) -> None:
         pass

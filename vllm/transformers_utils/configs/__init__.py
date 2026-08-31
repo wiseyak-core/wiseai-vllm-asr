@@ -50,6 +50,7 @@ _CLASS_TO_MODULE: dict[str, str] = {
     "HYV3Config": "vllm.transformers_utils.configs.hy_v3",
     "HYV4Config": "vllm.transformers_utils.configs.hy_v4",
     "HyperCLOVAXConfig": "vllm.transformers_utils.configs.hyperclovax",
+    "IndicConformerConfig": "vllm.transformers_utils.configs.indic_conformer",
     "IsaacConfig": "vllm.transformers_utils.configs.isaac",
     # RWConfig is for the original tiiuae/falcon-40b(-instruct) and
     # tiiuae/falcon-7b(-instruct) models. Newer Falcon models will use the
@@ -149,6 +150,7 @@ __all__ = [
     "HYV3Config",
     "HYV4Config",
     "HyperCLOVAXConfig",
+    "IndicConformerConfig",
     "IsaacConfig",
     "RWConfig",
     "LagunaConfig",

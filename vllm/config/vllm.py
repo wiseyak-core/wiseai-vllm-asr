@@ -2850,6 +2850,7 @@ class VllmConfig:
                 "dflash",
                 "dspark",
                 "extract_hidden_states",
+                "transcript",
             ):
                 unsupported.append(f"speculative method '{speculative_config.method}'")
 
