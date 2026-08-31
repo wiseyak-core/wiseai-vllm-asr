@@ -690,6 +690,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
                 self.attn_groups,
             )
         if self.speculator is not None:
+            self.speculator.bind_runner_state(self.model_state, self.req_states)
             # After set_attn, so the speculator can size its cudagraph mode
             # to its own attention support.
             self.speculator.init_cudagraph_manager(cudagraph_mode)
