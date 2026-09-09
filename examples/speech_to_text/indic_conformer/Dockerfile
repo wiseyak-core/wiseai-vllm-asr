@@ -15,7 +15,11 @@
 # not at build time. Triton JIT-compiles its CUDA driver shim with a C compiler
 # and FlashInfer builds its sampling kernels with nvcc on first use, so a
 # runtime-only image dies during engine startup.
-FROM nvidia/cuda:12.8.1-devel-ubuntu24.04
+#
+# CUDA 13 to match the precompiled wheel this image installs, which is built
+# against torch cu130. That wheel carries sm_120, so the server runs on
+# Blackwell (RTX 5090, RTX 6000 Pro) as well as the older arches.
+FROM nvidia/cuda:13.0.3-devel-ubuntu24.04
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
