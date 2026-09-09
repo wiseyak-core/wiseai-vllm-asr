@@ -29,9 +29,11 @@ from typing import ClassVar, Literal
 import torch
 from torch import nn
 
+from vllm import envs
 from vllm.config import ModelConfig, SpeechToTextConfig, VllmConfig
 from vllm.config.speech_to_text import SpeechToTextParams
 from vllm.inputs.llm import PromptType
+from vllm.logger import init_logger
 from vllm.model_executor.models.indic_conformer_rnnt import (
     RNNTGreedyDecoder,
     ctc_greedy_decode,
@@ -59,6 +61,8 @@ from vllm.multimodal.processing.dummy_inputs import BaseDummyInputsBuilder
 # counted.
 AUDIO_TOKEN_ID = 0
 AUDIO_PLACEHOLDER = "<|audio|>"
+
+logger = init_logger(__name__)
 
 SAMPLE_RATE = 16_000
 
@@ -313,6 +317,7 @@ class IndicConformerForTranscription(
         super().__init__()
         config = vllm_config.model_config.hf_config
         self.config = config
+        self.model_config = vllm_config.model_config
 
         if not vllm_config.use_v2_model_runner:
             raise ValueError(
@@ -361,7 +366,67 @@ class IndicConformerForTranscription(
             block_size=config.block_size,
             num_languages=len(config.languages),
             max_symbols=rnnt["max_symbols"],
+            use_cuda_graph=envs.VLLM_INDIC_RNNT_CUDA_GRAPH,
         )
+
+    def warmup_graphs(self, max_batch_size: int) -> int:
+        """Pre-capture the RNN-T CUDA graphs. Call before serving starts.
+
+        Capturing a conditional-node graph inside a live engine corrupts the
+        capture and the next replay dies with `cudaErrorIllegalAddress`, so
+        every graph the server will replay has to exist before the first
+        request. Shapes that are not captured here decode eagerly.
+
+        Args:
+            max_batch_size: Largest number of audio items one encoder call can
+                receive, from the multimodal budget.
+
+        Returns:
+            The number of graphs captured; 0 if the path is off or unsupported.
+        """
+        if self.decoder_branch != "rnnt" or not envs.VLLM_INDIC_RNNT_CUDA_GRAPH:
+            return 0
+
+        device = next(self.rnnt.parameters()).device
+        if device.type != "cuda":
+            return 0
+
+        configured = envs.VLLM_INDIC_RNNT_GRAPH_BATCHES
+        if configured:
+            batches = [int(value) for value in configured.split(",") if value.strip()]
+            dropped = [b for b in batches if b > max_batch_size]
+            if dropped:
+                logger.warning(
+                    "VLLM_INDIC_RNNT_GRAPH_BATCHES: dropping %s, above the "
+                    "multimodal budget of %d items per batch",
+                    dropped, max_batch_size,
+                )
+            batches = [b for b in batches if 0 < b <= max_batch_size]
+        else:
+            # Every size is reachable: a batch is however many audio items the
+            # scheduler grouped this step, not a power of two.
+            batches = list(range(1, max_batch_size + 1))
+
+        buckets_env = envs.VLLM_INDIC_RNNT_GRAPH_FRAME_BUCKETS
+        if buckets_env:
+            buckets = [int(v) for v in buckets_env.split(",") if v.strip()]
+        else:
+            # One bucket covering the longest clip the API accepts. Longer audio
+            # is chunked upstream, so nothing exceeds it.
+            stt_config = self.get_speech_to_text_config(
+                self.model_config, "transcribe"
+            )
+            buckets = [
+                self.get_num_audio_tokens(
+                    float(stt_config.max_audio_clip_s),
+                    stt_config,
+                    self.model_config,
+                )
+            ]
+
+        shapes = [(b, f) for b in batches for f in buckets]
+        budget = envs.VLLM_INDIC_RNNT_GRAPH_MEM_MB * 2**20
+        return self.rnnt.precapture_graphs(shapes, device, budget)
 
     def embed_multimodal(self, **kwargs) -> list[torch.Tensor]:
         """Transcribe, and return the transcript as multimodal embeddings.
