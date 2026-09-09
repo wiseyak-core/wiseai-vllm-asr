@@ -898,6 +898,10 @@ class GPUModelRunner(LoRAModelRunnerMixin):
                 self.model_state.encoder_runner.profile_encoder_cache(
                     dummy_mm_inputs, mm_budget
                 )
+                # Kept for `warmup_encoder_graphs`, which needs the largest
+                # batch an encoder call can see but runs after profiling, once
+                # the memory it allocates no longer skews the KV-cache estimate.
+                self.mm_max_items_per_batch = dict(mm_budget.mm_max_items_per_batch)
 
         hidden_states, sample_hidden_states = self._dummy_run(
             self.max_num_tokens, skip_attn=True, is_profile=True
@@ -915,6 +919,31 @@ class GPUModelRunner(LoRAModelRunnerMixin):
         del hidden_states, sample_hidden_states
         self.reset_encoder_cache()
         gc.collect()
+
+    def warmup_encoder_graphs(self) -> int:
+        """Let a multimodal encoder pre-capture its own CUDA graphs.
+
+        Runs after profiling and KV-cache init but before the first request, and
+        independently of `enforce_eager`, because an encoder that captures
+        conditional-node graphs cannot do so once the engine is live.
+
+        Returns:
+            The number of graphs the model captured.
+        """
+        warmup = getattr(self.model, "warmup_graphs", None)
+        if warmup is None or not self.supports_mm_inputs:
+            return 0
+        max_items = getattr(self, "mm_max_items_per_batch", None)
+        if not max_items:
+            # Profiling was skipped, so the per-batch item bound is unknown.
+            # `max_num_seqs` is the only other ceiling on one encoder call.
+            max_items = {"": self.scheduler_config.max_num_seqs}
+            logger.info(
+                "Encoder graph warmup: multimodal profiling did not run; "
+                "sizing pre-capture from max_num_seqs=%d",
+                self.scheduler_config.max_num_seqs,
+            )
+        return warmup(max(max_items.values()))
 
     def reset_mm_cache(self) -> None:
         if self.encoder_cache is not None:

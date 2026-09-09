@@ -176,6 +176,11 @@ if TYPE_CHECKING:
     VLLM_USE_STANDALONE_COMPILE: bool = True
     VLLM_ENABLE_PREGRAD_PASSES: bool = True
     VLLM_USE_BREAKABLE_CUDAGRAPH: bool = False
+    VLLM_INDIC_RNNT_CUDA_GRAPH: bool = False
+    VLLM_INDIC_RNNT_GRAPH_BATCHES: str = ""
+    VLLM_INDIC_RNNT_GRAPH_FRAME_BUCKETS: str = ""
+    VLLM_INDIC_RNNT_GRAPH_MEM_MB: int = 512
+    VLLM_INDIC_RNNT_GRAPH_DEBUG: bool = False
     VLLM_DP_MASTER_IP: str = ""
     VLLM_DP_MASTER_PORT: int = 0
     VLLM_RANDOMIZE_DP_DUMMY_INPUTS: bool = False
@@ -770,6 +775,31 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # Experimental: breakable cudagraph does not rely on torch.compile
     "VLLM_USE_BREAKABLE_CUDAGRAPH": lambda: (
         os.environ.get("VLLM_USE_BREAKABLE_CUDAGRAPH", "0") == "1"
+    ),
+    # Replay IndicConformer's RNN-T greedy step from a CUDA graph instead of
+    # launching its ~30 kernels per step. Exact same token ids.
+    # Every graph is captured at warmup; shapes that were not captured decode
+    # eagerly, because capturing inside a live engine is what crashes it.
+    "VLLM_INDIC_RNNT_CUDA_GRAPH": lambda: (
+        os.environ.get("VLLM_INDIC_RNNT_CUDA_GRAPH", "0") == "1"
+    ),
+    # Comma-separated batch sizes to pre-capture. Empty means every batch size
+    # up to the multimodal budget's items-per-batch.
+    "VLLM_INDIC_RNNT_GRAPH_BATCHES": lambda: os.environ.get(
+        "VLLM_INDIC_RNNT_GRAPH_BATCHES", ""
+    ),
+    # Comma-separated encoder frame counts to pre-capture, each rounded up to a
+    # 128-frame bucket. Empty means one bucket covering the longest clip.
+    "VLLM_INDIC_RNNT_GRAPH_FRAME_BUCKETS": lambda: os.environ.get(
+        "VLLM_INDIC_RNNT_GRAPH_FRAME_BUCKETS", ""
+    ),
+    # Cap on the static buffers held by pre-captured RNN-T graphs.
+    "VLLM_INDIC_RNNT_GRAPH_MEM_MB": lambda: int(
+        os.environ.get("VLLM_INDIC_RNNT_GRAPH_MEM_MB", "512")
+    ),
+    # Log per-decode RNN-T graph state (lengths, token counts, loop flag).
+    "VLLM_INDIC_RNNT_GRAPH_DEBUG": lambda: (
+        os.environ.get("VLLM_INDIC_RNNT_GRAPH_DEBUG", "0") == "1"
     ),
     # Debug pattern matching inside custom passes.
     # Should be set to the fx.Node name (e.g. 'getitem_34' or 'scaled_mm_3').

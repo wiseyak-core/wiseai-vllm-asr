@@ -899,6 +899,23 @@ class Worker(WorkerBase):
             else:
                 self.model_runner._dummy_sampler_run(hidden_states=last_hidden_states)
 
+        # Let a multimodal encoder capture CUDA graphs of its own, before any
+        # request and regardless of `enforce_eager`.
+        #
+        # NOTE: like the sampler warmup above, this is after `capture_model` on
+        # purpose, because `capture_model` calls `torch.accelerator.empty_cache`
+        # and a conditional-node graph does not survive one: its body subgraph
+        # is built through the driver API, so the allocator cannot see that the
+        # temporaries it freed at the end of capture are still read on every
+        # replay, and releasing them leaves the graph pointing at unmapped
+        # memory.
+        #
+        # This placement is necessary but NOT sufficient — an allocator under
+        # memory pressure releases segments during ordinary serving too, so the
+        # RNN-T graph path still dies on its first request. See
+        # docs/indic_conformer_rnnt_graph_lifecycle.md. Kept off by default.
+        self.model_runner.warmup_encoder_graphs()
+
         # Reset the seed to ensure that the random state is not affected by
         # the model initialization and profiling.
         set_random_seed(self.model_config.seed)

@@ -18,6 +18,10 @@ of them wrong produces fluent-looking but wrong text rather than an error:
 import torch
 from torch import nn
 
+from vllm.logger import init_logger
+
+logger = init_logger(__name__)
+
 
 class RNNTPredictionNetwork(nn.Module):
     """Embedding + LSTM prediction network, shared across all languages."""
@@ -100,6 +104,41 @@ class RNNTJoint(nn.Module):
         joint = torch.relu(encoder_frame + self.prediction_proj(prediction))
         return torch.baddbmm(bias, joint.unsqueeze(1), weight).squeeze(1)
 
+    def forward_into(
+        self,
+        encoder_frame: torch.Tensor,
+        prediction: torch.Tensor,
+        head: tuple[torch.Tensor, torch.Tensor],
+        projected: torch.Tensor,
+        joint: torch.Tensor,
+        logits: torch.Tensor,
+    ) -> torch.Tensor:
+        """`forward`, writing every intermediate into a caller-owned buffer.
+
+        Kept beside `forward` because the two must stay in lockstep: this is the
+        variant the CUDA-graph body calls, and a captured conditional-node body
+        may not allocate. Same ops in the same order, so the results are
+        bit-identical.
+
+        Args:
+            encoder_frame: Already-projected encoder frame, `[batch, joint]`.
+            prediction: Prediction network output, `[batch, pred]`.
+            head: Per-lane output head from `gather_head`.
+            projected: Scratch for the prediction projection, `[batch, joint]`.
+            joint: Scratch for the joint activation, `[batch, joint]`.
+            logits: Destination, `[batch, 1, num_local]`.
+
+        Returns:
+            A `[batch, num_local]` view of `logits`.
+        """
+        weight, bias = head
+        p = self.prediction_proj
+        torch.addmm(p.bias, prediction, p.weight.t(), out=projected)
+        torch.add(encoder_frame, projected, out=joint)
+        torch.relu_(joint)
+        torch.baddbmm(bias, joint.unsqueeze(1), weight, out=logits)
+        return logits.squeeze(1)
+
 
 class RNNTGreedyDecoder(nn.Module):
     """Batched greedy transducer decoding, following NeMo's `greedy_batch`.
@@ -119,6 +158,7 @@ class RNNTGreedyDecoder(nn.Module):
         num_languages: int,
         max_symbols: int,
         sync_interval: int = 8,
+        use_cuda_graph: bool = False,
     ):
         super().__init__()
         self.block_size = block_size
@@ -131,6 +171,11 @@ class RNNTGreedyDecoder(nn.Module):
         # How often to test for "every lane finished". Each test is a device
         # sync, so it is amortised over several steps rather than paid per step.
         self.sync_interval = sync_interval
+        # Opt-in GPU-resident loop. Populated by `precapture_graphs` at warmup;
+        # until then, and for any shape not captured there, decoding is eager.
+        self.use_cuda_graph = use_cuda_graph
+        self._graph_manager = None
+        self._graph_decoder = None
 
         self.prediction = RNNTPredictionNetwork(
             self.global_blank_id, pred_hidden, num_layers
@@ -142,6 +187,63 @@ class RNNTGreedyDecoder(nn.Module):
             num_local_tokens=block_size + 1,
             num_languages=num_languages,
         )
+
+    def precapture_graphs(
+        self,
+        shapes,
+        device: torch.device,
+        memory_budget_bytes: int | None = None,
+    ) -> int:
+        """Capture the RNN-T graphs for `shapes`, then seal the manager.
+
+        Must be called during warmup, before the server accepts requests:
+        capture claims a memory pool for the life of the process and is
+        disruptive to a live stream.
+
+        Args:
+            shapes: `(batch_size, frame_count)` pairs to capture.
+            device: The device to capture on.
+            memory_budget_bytes: Cap on the static buffers; shapes beyond it
+                fall back to the eager decoder.
+
+        Returns:
+            The number of graphs captured; 0 if the path is off or unsupported.
+        """
+        if not self.use_cuda_graph or device.type != "cuda":
+            return 0
+
+        if not torch.cuda.is_available():
+            logger.info(
+                "IndicConformer RNN-T CUDA graphs requested but CUDA is "
+                "unavailable here; using the eager decoder."
+            )
+            self.use_cuda_graph = False
+            return 0
+
+        from vllm.model_executor.models.indic_conformer_rnnt_graph import (
+            CudaGraphRNNTDecoder,
+            CudaGraphRNNTManager,
+        )
+
+        manager = CudaGraphRNNTManager(self)
+        captured = manager.precapture(shapes, device, memory_budget_bytes)
+        manager.seal()
+        if not captured:
+            self.use_cuda_graph = False
+            return 0
+        self._graph_manager = manager
+        self._graph_decoder = CudaGraphRNNTDecoder(self, manager)
+        return captured
+
+    def _maybe_graph_decoder(self, encoder_output: torch.Tensor):
+        """Return the CUDA-graph decoder, or None to run the eager loop.
+
+        Never constructs anything: the decoder exists only if `precapture_graphs`
+        ran at warmup. Lazily capturing here is what crashed the engine.
+        """
+        if not self.use_cuda_graph or not encoder_output.is_cuda:
+            return None
+        return self._graph_decoder
 
     @torch.no_grad()
     def decode(
@@ -160,6 +262,14 @@ class RNNTGreedyDecoder(nn.Module):
         Returns:
             One 1-D tensor of global token ids per lane.
         """
+        graph_decoder = self._maybe_graph_decoder(encoder_output)
+        if graph_decoder is not None:
+            hypotheses = graph_decoder.decode(encoder_output, lengths, language_index)
+            # `None` means this shape was not pre-captured. Fall through to the
+            # eager loop rather than capturing one now.
+            if hypotheses is not None:
+                return hypotheses
+
         batch, num_frames, _ = encoder_output.shape
         device = encoder_output.device
 
