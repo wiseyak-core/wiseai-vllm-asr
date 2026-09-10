@@ -20,6 +20,7 @@ from vllm.logger import init_logger
 from vllm.transformers_utils.config import _maybe_register_hf_config, get_config
 from vllm.transformers_utils.repo_utils import (
     any_pattern_in_repo_files,
+    is_indic_canary_repo,
     is_mistral_model_repo,
 )
 from vllm.utils.import_utils import resolve_obj_by_qualname
@@ -55,6 +56,7 @@ _VLLM_TOKENIZERS = {
     "deepseek_v4": ("deepseek_v4", "DeepseekV4Tokenizer"),
     "deepseek_v41": ("deepseek_v41", "DeepseekV41Tokenizer"),
     "hf": ("hf", "CachedHfTokenizer"),
+    "indic_canary": ("indic_canary", "IndicCanaryTokenizer"),
     "kimi_audio": ("kimi_audio", "KimiAudioTokenizer"),
     "kimi_k3": ("hf", "CachedHfTokenizer"),
     "mistral": ("mistral", "MistralTokenizer"),
@@ -168,6 +170,13 @@ def resolve_tokenizer_args(
         )
     ):
         tokenizer_mode = "mistral"
+
+    # IndicCanary ships two SentencePiece vocabularies and no loadable
+    # AutoTokenizer, so it has to be built from those directly.
+    if tokenizer_mode == "auto" and is_indic_canary_repo(
+        model_name_or_path=str(tokenizer_name), revision=revision
+    ):
+        tokenizer_mode = "indic_canary"
 
     # Fallback to HF tokenizer
     if tokenizer_mode == "auto":

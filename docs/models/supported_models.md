@@ -717,6 +717,7 @@ Speech2Text models trained specifically for Automatic Speech Recognition.
 | `GlmAsrForConditionalGeneration` | GLM-ASR | `zai-org/GLM-ASR-Nano-2512` | ✅︎ | ✅︎ |
 | `GraniteSpeechForConditionalGeneration` | Granite Speech | `ibm-granite/granite-4.0-1b-speech`, `ibm-granite/granite-speech-3.3-2b`, etc. | ✅︎ | ✅︎ |
 | `GraniteSpeechPlusForConditionalGeneration` | Granite Speech Plus | `ibm-granite/granite-speech-4.1-2b-plus` | ✅︎ | ✅︎ |
+| `IndicCanaryForConditionalGeneration` | IndicCanary (Canary-2 AED) | `bodhan-ai/indic-transcribe-flex` (gated) | | |
 | `IndicConformerForTranscription` | IndicConformer (hybrid RNN-T/CTC) | `ai4bharat/indic-conformer-600m-multilingual` (needs conversion, see [example](../../examples/speech_to_text/indic_conformer/README.md)) | | |
 | `MossTranscribeDiarizeForConditionalGeneration` | MOSS-Transcribe-Diarize | `OpenMOSS-Team/MOSS-Transcribe-Diarize` | | ✅︎ |
 | `Qwen3ASRForConditionalGeneration` | Qwen3-ASR | `Qwen/Qwen3-ASR-1.7B`, etc. | ✅︎ | ✅︎ |
@@ -730,6 +731,16 @@ Speech2Text models trained specifically for Automatic Speech Recognition.
 !!! note
     `IndicConformerForTranscription` requires `VLLM_USE_V2_MODEL_RUNNER=1`: it is
     non-autoregressive and keeps its per-request transcript on a `ModelState`.
+
+!!! note
+    `IndicCanaryForConditionalGeneration` selects both the language and the
+    output script with a fixed 10-token decoder prompt. Pass the script mode
+    (`native`, `mixed`, `romanized`; default `native`) in the request's `prompt`
+    field. Despite the shared name prefix it is unrelated to
+    `IndicConformerForTranscription`: that model is non-autoregressive RNN-T/CTC,
+    this one is an attention encoder-decoder and so carries the usual
+    encoder-decoder limits (no chunked prefill, no prefix caching for
+    cross-attention).
 
 #### Realtime Transcription
 

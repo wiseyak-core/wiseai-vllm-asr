@@ -443,6 +443,10 @@ _MULTIMODAL_MODELS = {
         "Granite4VisionForConditionalGeneration",
     ),
     "H2OVLChatModel": ("h2ovl", "H2OVLChatModel"),
+    "IndicCanaryForConditionalGeneration": (
+        "indic_canary",
+        "IndicCanaryForConditionalGeneration",
+    ),
     "IndicConformerForTranscription": (
         "indic_conformer",
         "IndicConformerForTranscription",

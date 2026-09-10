@@ -235,6 +235,21 @@ def is_mistral_model_repo(
     )
 
 
+def is_indic_canary_repo(
+    model_name_or_path: str,
+    revision: str | None = None,
+    repo_type: str | None = None,
+    token: str | bool | None = None,
+) -> bool:
+    return any_pattern_in_repo_files(
+        model_name_or_path=model_name_or_path,
+        allow_patterns=["tokenizer_spl_tokens.model"],
+        revision=revision,
+        repo_type=repo_type,
+        token=token,
+    )
+
+
 def file_exists(
     repo_id: str,
     file_name: str,

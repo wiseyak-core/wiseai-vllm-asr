@@ -181,6 +181,7 @@ if TYPE_CHECKING:
     VLLM_INDIC_RNNT_GRAPH_FRAME_BUCKETS: str = ""
     VLLM_INDIC_RNNT_GRAPH_MEM_MB: int = 512
     VLLM_INDIC_RNNT_GRAPH_DEBUG: bool = False
+    VLLM_INDIC_CANARY_ENCODER_FRAME_BUDGET: int = 32768
     VLLM_DP_MASTER_IP: str = ""
     VLLM_DP_MASTER_PORT: int = 0
     VLLM_RANDOMIZE_DP_DUMMY_INPUTS: bool = False
@@ -798,6 +799,13 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # Log per-decode RNN-T graph state (lengths, token counts, loop flag).
     "VLLM_INDIC_RNNT_GRAPH_DEBUG": lambda: (
         os.environ.get("VLLM_INDIC_RNNT_GRAPH_DEBUG", "0") == "1"
+    ),
+    # Padded mel frames (batch x width) per IndicCanary encoder call. The
+    # scheduler admits audio by encoder frame count, but the subsampling convs
+    # allocate on the padded product, so without this a batch of long clips
+    # OOMs the engine rather than the request.
+    "VLLM_INDIC_CANARY_ENCODER_FRAME_BUDGET": lambda: int(
+        os.environ.get("VLLM_INDIC_CANARY_ENCODER_FRAME_BUDGET", "32768")
     ),
     # Debug pattern matching inside custom passes.
     # Should be set to the fx.Node name (e.g. 'getitem_34' or 'scaled_mm_3').
