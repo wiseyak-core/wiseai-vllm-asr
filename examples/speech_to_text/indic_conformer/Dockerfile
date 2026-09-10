@@ -43,8 +43,18 @@ COPY . .
 
 # This change is pure Python, so precompiled kernels are used and nothing is
 # built from CUDA source.
+#
+# Pin the wheel rather than letting setup.py resolve one. Left unset it asks
+# GitHub for whatever upstream main points at *now* and demands a wheel for
+# that commit, so the build breaks whenever upstream moves ahead of the
+# published wheels — unrelated to anything in this tree. Pass the wheel built
+# from this branch's own upstream base instead:
+#   --build-arg VLLM_PRECOMPILED_WHEEL_LOCATION=https://wheels.vllm.ai/<base sha>/<variant>/vllm-<version>-cp38-abi3-manylinux_2_28_x86_64.whl
+ARG VLLM_PRECOMPILED_WHEEL_LOCATION=""
 RUN --mount=type=cache,target=/root/.cache/uv \
-    VLLM_USE_PRECOMPILED=1 uv pip install -e . --torch-backend=auto \
+    VLLM_USE_PRECOMPILED=1 \
+    VLLM_PRECOMPILED_WHEEL_LOCATION="${VLLM_PRECOMPILED_WHEEL_LOCATION}" \
+    uv pip install -e . --torch-backend=auto \
     && uv pip install soundfile librosa
 
 # The model keeps per-request transcripts on a ModelState, which only the V2
