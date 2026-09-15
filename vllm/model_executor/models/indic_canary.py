@@ -112,6 +112,10 @@ EXTRA_LANGS = {
 # prompt-stripping stay mode-independent. Only the two mode slots vary.
 PROMPT_LEN = 10
 
+# cuBLAS strided-batched GEMM in the rel-pos attention faults (illegal memory
+# access) on Blackwell at these encoder lengths; pad one masked frame instead.
+_CUBLAS_FAULT_ENCODER_FRAMES = frozenset({8})
+
 
 def _batch_lengths(value: object) -> torch.Tensor:
     if isinstance(value, list):
@@ -228,6 +232,8 @@ class IndicCanaryEncoder(nn.Module):
         """
         x = input_features.transpose(1, 2).to(self.pre_encode.out.weight.dtype)
         x, lengths = self.pre_encode(x, feature_lengths)
+        if x.size(1) in _CUBLAS_FAULT_ENCODER_FRAMES:
+            x = nn.functional.pad(x, (0, 0, 0, 1))
 
         t = x.size(1)
         self.pos_enc.extend_pe(t, x.device, x.dtype)
@@ -670,10 +676,9 @@ class IndicCanaryForConditionalGeneration(
         return self.model.decoder
 
     def get_num_encoder_cross_attn_tokens(self, num_encoder_input_tokens: int) -> int:
-        length = num_encoder_input_tokens
-        for _ in range(3):
-            length = (length - 1) // 2 + 1
-        return length
+        # The audio placeholder is already sized in encoder frames
+        # (`num_encoder_frames`), so no further subsampling applies.
+        return num_encoder_input_tokens
 
     def embed_multimodal(self, **kwargs: object) -> MultiModalEmbeddings:
         # Required as part of SupportsMultiModal interface.

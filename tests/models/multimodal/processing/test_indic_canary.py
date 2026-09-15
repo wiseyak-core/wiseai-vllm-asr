@@ -62,6 +62,34 @@ class TestSubsamplingLength:
         assert states.shape[1] == small.num_encoder_frames(seconds)
         assert int(lengths[0]) == small.num_encoder_frames(seconds)
 
+    @pytest.mark.parametrize("num_mel", [56, 57, 64])
+    def test_pads_faulting_length(self, monkeypatch, num_mel):
+        """Encoder never runs at a cuBLAS-faulting length; valid frames unchanged."""
+        from vllm.model_executor.models import indic_canary
+
+        small = IndicCanaryConfig(
+            d_model=32,
+            encoder_layers=1,
+            encoder_attention_heads=2,
+            encoder_ffn_dim=64,
+            subsampling_conv_channels=8,
+        )
+        torch.manual_seed(0)
+        encoder = IndicCanaryEncoder(small).eval()
+        feats = torch.randn(1, small.num_mel_bins, num_mel)
+        lengths = torch.tensor([num_mel])
+        with torch.no_grad():
+            states, out_lengths = encoder(feats, lengths)
+            monkeypatch.setattr(
+                indic_canary, "_CUBLAS_FAULT_ENCODER_FRAMES", frozenset()
+            )
+            ref, _ = encoder(feats, lengths)
+
+        n = int(out_lengths[0])
+        assert n == ref.shape[1]
+        assert states.shape[1] == (n + 1 if n == 8 else n)
+        torch.testing.assert_close(states[:, :n], ref, atol=1e-5, rtol=1e-5)
+
     def test_is_not_naive_floor_division(self, config):
         """Guards the specific wrong formula, which agrees only sometimes."""
         naive = config.num_mel_frames(45.0) // config.subsampling_factor
