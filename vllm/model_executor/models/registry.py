@@ -447,6 +447,10 @@ _MULTIMODAL_MODELS = {
         "indic_canary",
         "IndicCanaryForConditionalGeneration",
     ),
+    "IndicCanaryGatedForConditionalGeneration": (
+        "indic_canary_gated",
+        "IndicCanaryGatedForConditionalGeneration",
+    ),
     "IndicConformerForTranscription": (
         "indic_conformer",
         "IndicConformerForTranscription",
